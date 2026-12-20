@@ -740,6 +740,7 @@ function getEnvTypeLabel(type) {
     return type === 'boolean' ? '布尔' :
            type === 'number' ? '数字' :
            type === 'select' ? '单选' :
+           type === 'combo' ? '可输入单选' :
            type === 'map' ? '映射' :
            type === 'multi-select' ? '多选' : '文本';
 }
@@ -789,12 +790,25 @@ function renderValueInput(item) {
                     <button type="button" class="number-btn" onclick="adjustNumber(1)">\${uiIcon('chevron-up')}</button>
                     <button type="button" class="number-btn" onclick="adjustNumber(-1)">\${uiIcon('chevron-down')}</button>
                 </div>
-                <div class="number-display" id="num-value">\${currentValue}</div>
+                <div class="number-display" id="num-value">\${escapeHtml(String(currentValue))}</div>
             </div>
             <div class="number-range">
-                <input type="range" id="num-slider" min="\${min}" max="\${max}" value="\${currentValue}"
+                <input type="range" id="num-slider" min="\${min}" max="\${max}" value="\${escapeHtml(String(currentValue))}"
                        oninput="updateNumberDisplay(this.value)">
             </div>
+        \`;
+
+    } else if (type === 'combo') {
+        const options = item && Array.isArray(item.options) ? item.options : [];
+        const stringValue = value == null ? '' : String(value);
+        container.innerHTML = \`
+            <label>值</label>
+            <input type="text" id="text-value" list="combo-options" autocomplete="off"
+                   placeholder="选择预设或输入字体名" value="\${escapeHtml(stringValue)}">
+            <datalist id="combo-options">
+                \${options.map(option => \`<option value="\${escapeHtml(String(option))}"></option>\`).join('')}
+            </datalist>
+            <div class="form-help" style="margin: 8px 0 0;">可直接输入播放器已安装的字体名称</div>
         \`;
 
     } else if (type === 'select') {
@@ -804,7 +818,7 @@ function renderValueInput(item) {
             <div class="form-group margin-bottom-15">
                 <label>可选项 (逗号分隔)</label>
                 <input type="text" id="select-options" placeholder="例如: debug,info,warn,error"
-                       value="\${options.join(',')}" onchange="updateTagOptions()">
+                       value="\${escapeHtml(options.join(','))}" onchange="updateTagOptions()">
             </div>
         \`; 
 
@@ -814,7 +828,7 @@ function renderValueInput(item) {
             <div class="tag-selector" id="tag-selector">
                 \${options.map(opt => \`
                     <div class="tag-option \${opt === value ? 'selected' : ''}"
-                         data-value="\${opt}" onclick="selectTag(this)">
+                         data-value="\${escapeHtml(String(opt))}" onclick="selectTag(this)">
                         \${opt}
                     </div>
                 \`).join('')}
@@ -842,7 +856,7 @@ function renderValueInput(item) {
             <div class="form-group margin-bottom-15">
                 <label>可选项 (逗号分隔)</label>
                 <input type="text" id="multi-options" placeholder="例如: auth,payment,analytics"
-                       value="\${options.join(',')}" onchange="updateMultiOptions()">
+                       value="\${escapeHtml(options.join(','))}" onchange="updateMultiOptions()">
             </div>
         \`; 
 
@@ -852,8 +866,8 @@ function renderValueInput(item) {
             <div class="multi-select-container">
                 <div class="selected-tags \${selectedValues.length === 0 ? 'empty' : ''}" id="selected-tags">
                     \${selectedValues.map(val => \`
-                        <div class="selected-tag" draggable="true" data-value="\${val}">
-                            <span class="tag-text">\${val}</span>
+                        <div class="selected-tag" draggable="true" data-value="\${escapeHtml(String(val))}">
+                            <span class="tag-text">\${escapeHtml(String(val))}</span>
                             <button type="button" class="remove-btn" onclick="removeSelectedTag(this)">×</button>
                         </div>
                     \`).join('')}
@@ -879,7 +893,7 @@ function renderValueInput(item) {
                     \${options.map(opt => {
                         return \`
                             <div class="available-tag"
-                                 data-value="\${opt}" onclick="addSelectedTag(this)">
+                                 data-value="\${escapeHtml(String(opt))}" onclick="addSelectedTag(this)">
                                 \${opt}
                             </div>
                         \`;
@@ -902,32 +916,20 @@ function renderValueInput(item) {
 
     } else if (type === 'map') {
         // 映射表类型
-        const pairs = value ? value.split(';').map(pair => pair.trim()).filter(pair => pair) : [];
-        const mapItems = pairs.map(pair => {
-            if (pair.includes('->')) {
-                const [left, right] = pair.split('->').map(s => s.trim());
-                return { left, right };
-            }
-            return { left: pair, right: '' };
-        });
+        const options = previewState.categorizedVars[editingCategory]?.find(entry => entry.key === currentKey)?.options || item?.options || [];
 
         container.innerHTML = \`
             <label>映射配置</label>
             <textarea id="map-bulk-value" rows="6" placeholder="原值->映射值;原值2->映射值2">\${escapeHtml(value || '')}</textarea>
             <button type="button" class="btn btn-secondary" onclick="parseBulkMapItems()">\${uiIcon('refresh-cw')} 解析并更新列表</button>
-            <div class="map-container" id="map-container">
-                \${mapItems.map((item, index) => \`
-                    <div class="map-item" data-index="\${index}">
-                        <input type="text" class="map-input-left" placeholder="原始值" value="\${item.left}">
-                        <span class="map-separator">-></span>
-                        <input type="text" class="map-input-right" placeholder="映射值" value="\${item.right}">
-                        <button type="button" class="btn btn-danger map-remove-btn" onclick="removeMapItem(this)">删除</button>
-                    </div>
-                \`).join('')}
+            <div class="map-container" id="map-container" oninput="syncBulkMapValue()">
                 <div class="map-item-template" style="display: none;">
-                    <input type="text" class="map-input-left" placeholder="原始值">
+                    <input type="text" class="map-input-left" placeholder="\${options.length ? '剧名' : '原始值'}">
                     <span class="map-separator">-></span>
-                    <input type="text" class="map-input-right" placeholder="映射值">
+                    \${options.length ? \`<select class="map-input-right" aria-label="匹配来源">
+                        <option value="">选择匹配来源</option>
+                        \${options.map(option => \`<option value="\${escapeHtml(option)}">\${escapeHtml(option)}</option>\`).join('')}
+                    </select>\` : '<input type="text" class="map-input-right" placeholder="映射值">'}
                     <button type="button" class="btn btn-danger map-remove-btn" onclick="removeMapItem(this)">删除</button>
                 </div>
             </div>
@@ -938,7 +940,7 @@ function renderValueInput(item) {
             \${renderRecentDataPanel()}
         \`;
 
-        bindMapInputSync();
+        parseBulkMapItems(true);
 
     } else {
         // 文本输入
@@ -988,7 +990,7 @@ function renderValueInput(item) {
                     <div class="spacer"></div>
                     <button type="button" class="btn btn-primary btn-sm" onclick="resetColorPool()">恢复默认</button>
                 </div>
-                <textarea id="text-value" style="display: none;">\${value}</textarea>
+                <textarea id="text-value" style="display: none;">\${escapeHtml(value || '')}</textarea>
             \`;
             setTimeout(initColorWheel, 0);
         } else if (isDanmuOffset) {
@@ -996,7 +998,7 @@ function renderValueInput(item) {
             const rows = value && value.length > 50 ? Math.min(Math.max(Math.ceil(value.length / 50), 3), 10) : 3;
             container.innerHTML = \`
                 <label>变量值</label>
-                <textarea id="text-value" placeholder="格式：剧名:秒 或 剧名/S01:秒 或 剧名@来源:秒 或 剧名/S01/E01@来源%:秒" rows="\${rows}" class="text-monospace">\${value}</textarea>
+                <textarea id="text-value" placeholder="格式：剧名:秒 或 剧名/S01:秒 或 剧名@来源:秒 或 剧名/S01/E01@来源%:秒" rows="\${rows}" class="text-monospace">\${escapeHtml(value || '')}</textarea>
                 <div style="margin-top: 8px; display: flex; align-items: center; justify-content: space-between; gap: 8px;">
                     <button type="button" class="btn btn-primary btn-sm" id="offset-rule-toggle" onclick="toggleOffsetRulePanel()">
                         \${uiIcon('plus')} 添加规则
@@ -1053,7 +1055,7 @@ function renderValueInput(item) {
             container.innerHTML = \`
                 <div class="ai-apikey-editor">
                     <label>API Key 值</label>
-                    <textarea class="form-group" id="text-value" placeholder="请输入 AI API Key" rows="3">\${value}</textarea>
+                    <textarea class="form-group" id="text-value" placeholder="请输入 AI API Key" rows="3">\${escapeHtml(value || '')}</textarea>
                     <div class="form-help">支持 OpenAI 兼容的 API，需配合 AI_BASE_URL 和 AI_MODEL 配置使用</div>
 
                     <div class="ai-apikey-status" id="ai-apikey-status">
@@ -1072,7 +1074,7 @@ function renderValueInput(item) {
             container.innerHTML = \`
                 <div class="dandanplay-editor">
                     <label>弹弹play密码</label>
-                    <textarea class="form-group" id="text-value" placeholder="请输入弹弹play密码" rows="3">\${value}</textarea>
+                    <textarea class="form-group" id="text-value" placeholder="请输入弹弹play密码" rows="3">\${escapeHtml(value || '')}</textarea>
                     <div class="form-help">账号在 DANDANPLAY_ACCOUNT 中配置，两者同时填写后 dandan 源经 NipaPlay 中转弹弹play服务端获取弹幕</div>
 
                     <div class="dandanplay-status" id="dandanplay-status">
@@ -1103,7 +1105,7 @@ function renderValueInput(item) {
                     </div>
                     
                     <label>Cookie 值</label>
-                    <textarea class="form-group" id="text-value" placeholder="SESSDATA=xxx; bili_jct=xxx; DedeUserID=xxx;" rows="\${rows}">\${value}</textarea>
+                    <textarea class="form-group" id="text-value" placeholder="SESSDATA=xxx; bili_jct=xxx; DedeUserID=xxx;" rows="\${rows}">\${escapeHtml(value || '')}</textarea>
                     <div class="form-help">推荐使用扫码登录自动获取，或手动粘贴包含 SESSDATA 和 bili_jct 的完整 Cookie</div>
                 </div>
             \`;
@@ -1128,7 +1130,7 @@ function renderValueInput(item) {
             const rows = value && value.length > 50 ? Math.min(Math.max(Math.ceil(value.length / 50), 3), 10) : 3;
             container.innerHTML = \`
                 <label>变量值</label>
-                <textarea id="text-value" placeholder="格式：副源 -> 主源 | 路由规则 或 副源 × 主源" rows="\${rows}" class="text-monospace">\${value || ''}</textarea>
+                <textarea id="text-value" placeholder="格式：副源 -> 主源 | 路由规则 或 副源 × 主源" rows="\${rows}" class="text-monospace">\${escapeHtml(value || '')}</textarea>
                 <div style="margin-top: 8px; display: flex; align-items: center; justify-content: space-between; gap: 8px;">
                     <button type="button" class="btn btn-primary btn-sm" id="merge-rule-toggle" onclick="toggleMergeRulePanel()">
                         \${uiIcon('plus')} 添加规则
@@ -1188,13 +1190,13 @@ function renderValueInput(item) {
             const rows = Math.min(Math.max(Math.ceil(value.length / 50), 3), 10);
             container.innerHTML = \`
                 <label>变量值 *</label>
-                <textarea id="text-value" placeholder="例如: localhost" rows="\${rows}" class="text-monospace">\${value}</textarea>
+                <textarea id="text-value" placeholder="例如: localhost" rows="\${rows}" class="text-monospace">\${escapeHtml(value || '')}</textarea>
                 \${recentDataBlock}
             \`;
         } else {
             container.innerHTML = \`
                 <label>变量值 *</label>
-                <input type="text" id="text-value" placeholder="例如: localhost" value="\${value}" required>
+                <input type="text" id="text-value" placeholder="例如: localhost" value="\${escapeHtml(value || '')}" required>
                 \${recentDataBlock}
             \`; 
         }
@@ -1645,7 +1647,7 @@ function updateTagOptions() {
     const container = document.getElementById('tag-selector');
 
     container.innerHTML = options.map(opt => \`
-        <div class="tag-option" data-value="\${opt}" onclick="selectTag(this)">
+        <div class="tag-option" data-value="\${escapeHtml(String(opt))}" onclick="selectTag(this)">
             \${opt}
         </div>
     \`).join('');
@@ -1743,7 +1745,7 @@ function addSelectedTag(element) {
     tag.draggable = true;
     tag.dataset.value = value;
     tag.innerHTML = \`
-        <span class="tag-text">\${value}</span>
+        <span class="tag-text">\${escapeHtml(String(value))}</span>
         <button type="button" class="remove-btn" onclick="removeSelectedTag(this)">×</button>
     \`;
 
@@ -1775,7 +1777,7 @@ function updateMultiOptions() {
     container.innerHTML = options.map(opt => {
         return \`
             <div class="available-tag"
-                 data-value="\${opt}" onclick="addSelectedTag(this)">
+                 data-value="\${escapeHtml(String(opt))}" onclick="addSelectedTag(this)">
                 \${opt}
             </div>
         \`;
@@ -2702,18 +2704,8 @@ document.getElementById('env-form').addEventListener('submit', async function(e)
     } else if (type === 'map') {
         // 获取映射表值
         parseBulkMapItems(true);
-        const mapItems = document.querySelectorAll('#map-container .map-item');
-        const pairs = [];
-        mapItems.forEach(item => {
-            const leftInput = item.querySelector('.map-input-left');
-            const rightInput = item.querySelector('.map-input-right');
-            const leftValue = leftInput.value.trim();
-            const rightValue = rightInput.value.trim();
-            if (leftValue && rightValue) {
-                pairs.push(leftValue + '->' + rightValue);
-            }
-        });
-        value = pairs.join(';');
+        syncBulkMapValue();
+        value = document.getElementById('map-bulk-value').value;
         itemData = { key, value, description, type };
     } else {
         value = document.getElementById('text-value').value.trim();
@@ -2818,29 +2810,27 @@ function parseBulkMapItems(silent = false) {
     });
     container.querySelectorAll('.map-item').forEach(item => item.remove());
     for (const [left, right] of latest) {
-        const row = document.createElement('div'); row.className = 'map-item';
-        row.innerHTML = '<input type="text" class="map-input-left"><span class="map-separator">-&gt;</span><input type="text" class="map-input-right"><button type="button" class="btn btn-danger map-remove-btn" onclick="removeMapItem(this)">删除</button>';
-        row.querySelector('.map-input-left').value = left;
-        row.querySelector('.map-input-right').value = right;
-        container.insertBefore(row, container.querySelector('.map-item-template'));
+        addMapItem(left, right);
     }
     if (invalid.length && !silent) addLog('Invalid mapping entries ignored: ' + invalid.join(', '), 'warning');
     return invalid.length === 0;
 }
 
 // 添加映射项
-function addMapItem() {
+function addMapItem(left = '', right = '') {
     const container = document.getElementById('map-container');
     const template = document.querySelector('.map-item-template');
     const newItem = template.cloneNode(true);
     newItem.style.display = 'flex';
     newItem.classList.remove('map-item-template');
     newItem.classList.add('map-item');
-    const index = container.querySelectorAll('.map-item').length;
-    newItem.setAttribute('data-index', index);
-    container.appendChild(newItem);
-    newItem.querySelectorAll('.map-input-left, .map-input-right').forEach(input => input.addEventListener('input', syncBulkMapValue));
-    syncBulkMapValue();
+    newItem.querySelector('.map-input-left').value = left;
+    const target = newItem.querySelector('.map-input-right');
+    if (target.options && right && !Array.from(target.options).some(option => option.value === right)) {
+        target.add(new Option(right, right));
+    }
+    target.value = right;
+    container.insertBefore(newItem, template);
 }
 
 // 删除映射项
@@ -2862,11 +2852,6 @@ function syncBulkMapValue() {
     }).filter(Boolean).join(';');
 }
 
-function bindMapInputSync() {
-    document.querySelectorAll('#map-container .map-input-left, #map-container .map-input-right').forEach(input => {
-        input.addEventListener('input', syncBulkMapValue);
-    });
-}
 /* ========================================
    Bilibili Cookie 扫码登录功能
    ======================================== */
@@ -3341,7 +3326,7 @@ function renderAnimeCachePanel(data, listContainer) {
 
     newItems.forEach(item => {
         const cleanTitle = cleanTitleStr(item.animeTitle);
-        const coverHtml = item.imageUrl ? \`<img class="anime-cache-cover" src="\${escapeHtml(item.imageUrl)}" alt="" referrerpolicy="no-referrer" loading="lazy">\` : '<div class="anime-cache-cover"></div>';
+        const coverHtml = item.imageUrl ? \`<img class="anime-cache-cover" src="\${escapeHtml(item.imageUrl)}" alt="" referrerpolicy="no-referrer" loading="lazy" onerror="applyAnimeCoverFallback(this)">\` : '<div class="anime-cache-cover"></div>';
 
         // 1. 构建合并子源模块
         let childrenHtml = '';
@@ -3351,7 +3336,7 @@ function renderAnimeCachePanel(data, listContainer) {
             const childItems = item.mergedChildren.map(child => {
                 const childCleanTitle = cleanTitleStr(child.animeTitle);
 
-                const childCoverHtml = child.imageUrl ? \`<img class="anime-cache-child-cover" src="\${escapeHtml(child.imageUrl)}" alt="" referrerpolicy="no-referrer" loading="lazy">\` : '<div class="anime-cache-child-cover"></div>';
+                const childCoverHtml = child.imageUrl ? \`<img class="anime-cache-child-cover" src="\${escapeHtml(child.imageUrl)}" alt="" referrerpolicy="no-referrer" loading="lazy" onerror="applyAnimeCoverFallback(this)">\` : '<div class="anime-cache-child-cover"></div>';
 
                 // 解析映射数据并按匹配状态排序
                 let mappingHtml = '';

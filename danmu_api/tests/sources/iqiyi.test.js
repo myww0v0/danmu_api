@@ -5,6 +5,7 @@ import assert from 'node:assert';
 import IqiyiSource from '../../sources/iqiyi.js';
 import { Globals, globals } from '../../configs/globals.js';
 import { withMockFetch, mockJsonResponse, resetSearchState } from '../helpers/context.js';
+import { probeCommentResponse } from '../../utils/log-util.js';
 
 const iqiyi = new IqiyiSource();
 const buildTitle = (epData) => iqiyi._buildEpisodeTitle(epData);
@@ -71,6 +72,33 @@ test('iqiyi episode number keeps titles that already carry an episode number', (
   );
   // 接口的其它集数写法同样视为已含集数
   assert.strictEqual(ensureNumber('太古神尊 EP11', '太古神尊', 11), '太古神尊 EP11');
+});
+
+test('iqiyi episode number rewrites a mismatched number to the declared order', () => {
+  // 接口偶发把标题里的集号写错（声明第 182 集、标题写第 183 集），以声明集号为准改写
+  assert.strictEqual(
+    ensureNumber('蜡笔小新 第一季第183集 参加相扑比赛', '蜡笔小新 第一季', 182),
+    '蜡笔小新 第一季第182集 参加相扑比赛'
+  );
+  // 副标题集号写错同样改写
+  assert.strictEqual(
+    ensureNumber('蜡笔小新 第一季第99集 切西瓜记', '蜡笔小新 第一季', 100),
+    '蜡笔小新 第一季第100集 切西瓜记'
+  );
+  // 话数写法的标题同样按声明集号校正，并保留原有写法
+  assert.strictEqual(
+    ensureNumber('蜡笔小新 第9话 特别的今天', '蜡笔小新 第一季', 10),
+    '蜡笔小新 第10话 特别的今天'
+  );
+  assert.strictEqual(
+    ensureNumber('第9话 特别的今天', '蜡笔小新 第一季', 9),
+    '第9话 特别的今天'
+  );
+  // 声明集号缺失（album_order 置 0）时标题保持原样，不做改写
+  assert.strictEqual(
+    ensureNumber('蜡笔小新 第一季第183集 参加相扑比赛', '蜡笔小新 第一季', 0),
+    '蜡笔小新 第一季第183集 参加相扑比赛'
+  );
 });
 
 test('iqiyi episode number is not added without a valid order', () => {
@@ -496,6 +524,35 @@ test('iqiyi movie video id falls back to the entity id when no video link is pre
   const videoId = await withMockFetch(fetchImpl, () => source._getMovieVideoId('203472101'));
 
   assert.strictEqual(videoId, '203472101');
+});
+
+test('iqiyi missing duration stays inconclusive during a comment probe', async () => {
+  const PLAYER_URL = 'https://www.iqiyi.com/v_missing_duration.html';
+  const fetchImpl = async (input) => {
+    const url = String(input);
+    if (url === PLAYER_URL) {
+      return {
+        ok: true,
+        status: 200,
+        url,
+        headers: new Headers({ 'content-type': 'text/html' }),
+        text: async () => '<html><title>测试剧集</title></html>',
+      };
+    }
+    if (url.startsWith('https://pcw-api.iq.com/api/decode/')) {
+      return mockJsonResponse({ code: 'A00000', data: '12345' }, url);
+    }
+    if (url.startsWith('https://pcw-api.iqiyi.com/video/video/baseinfo/')) {
+      return mockJsonResponse({ code: 'A00000', data: {} }, url);
+    }
+    throw new Error(`unexpected fetch: ${url}`);
+  };
+  const status = await probeCommentResponse(() => withMockFetch(fetchImpl, async () => {
+    await new IqiyiSource().getEpisodeDanmu(PLAYER_URL);
+    return new Response(JSON.stringify({ comments: [] }));
+  }));
+
+  assert.equal(status, 'unknown');
 });
 
 test('iqiyi search items are filtered by media type and 3d tags', () => {

@@ -60,11 +60,17 @@ export function handleConfig(hasPermission = false) {
     deployPlatform: globals.deployPlatform
   };
   
-  // 将环境变量按分类组织 - 使用原始环境变量进行分类，但保持预览格式
-  Object.keys(previewEnvVars).forEach(key => {
+  // 将环境变量按分类组织 - 按配置目录的声明顺序排列，未登记的变量按预览快照顺序追加
+  const previewKeys = Object.keys(previewEnvVars);
+  const declaredKeys = Object.keys(envVarConfig || {});
+  const orderedPreviewKeys = [
+    ...declaredKeys.filter(key => previewKeys.includes(key)),
+    ...previewKeys.filter(key => !declaredKeys.includes(key)),
+  ];
+  orderedPreviewKeys.forEach(key => {
     const varConfig = envVarConfig[key] || { category: 'system', type: 'text', description: '未分类配置项' };
     const category = varConfig.category || 'system';
-    
+
     categorizedVars[category].push({
       key: key,
       value: previewEnvVars[key].value || previewEnvVars[key], // 如果是新格式则取value字段，否则直接使用原值
@@ -490,7 +496,7 @@ export function handleInterfaceDetail(id) {
       query: publicTrace.query || '',
       configs,
       // 用已脱敏的步骤计算结论：管理员即原始数据，普通用户不会从结论中反推文本取值
-      diagnosis: buildResultDiagnosis(detail.steps),
+      diagnosis: buildResultDiagnosis(detail.steps, detail.statusCode),
     },
   }, 200);
 }

@@ -49,6 +49,34 @@ test('不同模块实例生成的 trace id 前缀不同', async () => {
   assert.notEqual(a.id, b.id, '不同实例不得从相同序号生成同一个 id');
 });
 
+test('模块加载不生成随机值，首次创建 trace 时才生成前缀', async () => {
+  // Cloudflare Workers 禁止在模块全局作用域生成随机值，导入阶段必须做到零调用
+  const cryptoObject = globalThis.crypto;
+  const original = Object.getOwnPropertyDescriptor(cryptoObject, 'randomUUID');
+  let calls = 0;
+  Object.defineProperty(cryptoObject, 'randomUUID', {
+    configurable: true,
+    writable: true,
+    value: () => {
+      calls += 1;
+      return '00000000-0000-4000-8000-000000000000';
+    },
+  });
+  try {
+    const fresh = await import('../../utils/pipeline-trace.js?instance=lazy-nonce');
+    assert.equal(calls, 0, '导入模块时不得生成随机值');
+    const first = fresh.createTrace('GET', '/a');
+    assert.equal(calls, 1, '首次创建 trace 时生成一次随机前缀');
+    const second = fresh.createTrace('GET', '/b');
+    assert.equal(calls, 1, '同一实例后续 trace 复用随机前缀');
+    const prefixOf = id => String(id).slice(0, String(id).lastIndexOf('-'));
+    assert.equal(prefixOf(second.id), prefixOf(first.id));
+  } finally {
+    if (original) Object.defineProperty(cryptoObject, 'randomUUID', original);
+    else delete cryptoObject.randomUUID;
+  }
+});
+
 test('createTrace 记录客户端 IP', () => {
   const t = createTrace('GET', '/x', '9.9.9.9');
   assert.equal(t.clientIp, '9.9.9.9');
@@ -743,6 +771,16 @@ test('配置生效记录引用的配置名都存在于配置目录', async () =>
 test('MAX_PIPELINE_RECORDS 与请求记录上限一致', async () => {
   const { Globals } = await import('../../configs/globals.js');
   assert.equal(MAX_PIPELINE_RECORDS, Globals.MAX_RECORDS, '详情留存上限需与请求记录一致');
+});
+
+test('buildResultDiagnosis 无处理步骤时按状态码说明拒绝原因', () => {
+  const rejected = buildResultDiagnosis([], 401);
+  assert.equal(rejected.conclusion, '请求被鉴权拒绝（401）：token 缺失或无效，请核对请求地址首段或授权头中的 token。');
+  // 状态码不在结论表内或未传入时，统一给出引导结合状态码排查的通用提示
+  const unknown = buildResultDiagnosis([], 599);
+  assert.equal(unknown.conclusion, '本次请求未进入处理流水线，请结合状态码与接口参数排查。');
+  const noStatus = buildResultDiagnosis([]);
+  assert.equal(noStatus.conclusion, '本次请求未进入处理流水线，请结合状态码与接口参数排查。');
 });
 
 test('buildResultDiagnosis 用候选数与命中源描述匹配结果', () => {
