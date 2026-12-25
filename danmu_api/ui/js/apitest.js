@@ -1,3 +1,32 @@
+import { danAnyFormatCatalog } from '../../utils/dan-any.js';
+
+const PLAYER_FORMATS = new Set(['ddplay.json', 'dplayer.json', 'artplayer.json', 'vod.json', 'animeko.json', 'generic.delimited']);
+const DANUNI_FORMATS = new Set(['danuni.v3.bundle', 'danuni.v2.json', 'danuni.v2.binpb']);
+
+function escapeSelectText(value) {
+  return String(value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+function buildDanAnyExportOptgroups() {
+  const playerOptions = danAnyFormatCatalog.filter(item => PLAYER_FORMATS.has(item.format));
+  const danuniOptions = danAnyFormatCatalog.filter(item => DANUNI_FORMATS.has(item.format));
+  const platformOptions = danAnyFormatCatalog.filter(
+    item => !PLAYER_FORMATS.has(item.format) && !DANUNI_FORMATS.has(item.format),
+  );
+  const renderGroup = (label, items) => {
+    if (!items.length) return '';
+    const options = items
+      .map(item => `<option value="${escapeSelectText(item.format)}">${escapeSelectText(item.displayName)} (${escapeSelectText(item.format)})</option>`)
+      .join('');
+    return `<optgroup label="${escapeSelectText(label)}">${options}</optgroup>`;
+  };
+  return renderGroup('播放器 / 弹幕库格式', playerOptions)
+    + renderGroup('视频平台格式', platformOptions)
+    + renderGroup('DanUni 标准格式', danuniOptions);
+}
+
+const danAnyExportOptgroupsHtml = buildDanAnyExportOptgroups();
+
 // language=JavaScript
 export const apitestJsContent = /* javascript */ `
 async function parseDanmuApiResponse(response) {
@@ -1617,18 +1646,7 @@ async function fetchDanmuForTest(episodeId, title, source, traceBase, sourceUrl,
                         '<option value="xml">Bilibili XML（内置）</option>' +
                         '<option value="ass">ASS 字幕</option>' +
                     '</optgroup>' +
-                    '<optgroup label="播放器格式">' +
-                        '<option value="ddplay.json">弹弹Play JSON</option>' +
-                        '<option value="dplayer.json">DPlayer JSON</option>' +
-                        '<option value="artplayer.json">ArtPlayer JSON</option>' +
-                        '<option value="vod.json">VOD JSON</option>' +
-                        '<option value="baha.json">巴哈姆特 JSON</option>' +
-                    '</optgroup>' +
-                    '<optgroup label="高级格式">' +
-                        '<option value="bili.xml">Bilibili XML（DanUni）</option>' +
-                        '<option value="danuni.json">DanUni JSON</option>' +
-                        '<option value="danuni.binpb">DanUni Protobuf</option>' +
-                    '</optgroup>' +
+                    ${JSON.stringify(danAnyExportOptgroupsHtml)} +
                 '</select>' +
                 '<button class="btn btn-sm btn-primary" onclick="exportDanmu()">导出</button>' +
             '</div></div>';
@@ -1679,8 +1697,34 @@ async function fetchDanmuForTest(episodeId, title, source, traceBase, sourceUrl,
 // =====================
 // 导出弹幕（直接请求后端获取格式化数据）
 // =====================
+function stripInvalidXmlChars(text) {
+    let out = '';
+    let start = 0;
+    for (let i = 0; i < text.length; i++) {
+        const code = text.charCodeAt(i);
+        if (code >= 0xD800 && code <= 0xDBFF) {
+            const next = i + 1 < text.length ? text.charCodeAt(i + 1) : 0;
+            if (next >= 0xDC00 && next <= 0xDFFF) {
+                i++;
+                continue;
+            }
+            out += text.slice(start, i);
+            start = i + 1;
+            continue;
+        }
+        const valid = code === 0x09 || code === 0x0A || code === 0x0D
+            || (code >= 0x20 && code <= 0xD7FF)
+            || (code >= 0xE000 && code <= 0xFFFD);
+        if (!valid) {
+            out += text.slice(start, i);
+            start = i + 1;
+        }
+    }
+    return start === 0 ? text : out + text.slice(start);
+}
+
 function escapeDanmuXml(value, attribute) {
-    let text = String(value == null ? '' : value)
+    let text = stripInvalidXmlChars(String(value == null ? '' : value))
         .replace(/&/g, '&amp;')
         .replace(/</g, '&lt;')
         .replace(/>/g, '&gt;');
@@ -1744,8 +1788,12 @@ async function exportDanmu() {
         if (!resp.ok) throw new Error('HTTP ' + resp.status);
 
         const contentType = (resp.headers && resp.headers.get ? (resp.headers.get('content-type') || '') : '').toLowerCase();
-        if (format === 'ass' && contentType.split(';')[0].trim() !== 'text/x-ssa') {
+        const mediaType = contentType.split(';')[0].trim();
+        if (format === 'ass' && mediaType !== 'text/x-ssa') {
             throw new Error('后端未返回 ASS 字幕');
+        }
+        if (format === 'xml' && !mediaType.includes('xml')) {
+            throw new Error('后端未返回 XML 弹幕');
         }
         const blob = contentType.includes('json')
             ? new Blob([JSON.stringify(await resp.json(), null, 2)], { type: 'application/json' })

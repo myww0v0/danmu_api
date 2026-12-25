@@ -67,7 +67,7 @@ test('ASS endpoints render cached data with current env settings and preserve se
     const response = await request(endpoint + '?format=ass', { ASS_FONT_NAME: name, ASS_FONT_SIZE: size });
     assert.equal(response.headers.get('content-type'), 'text/x-ssa; charset=utf-8');
     assert.equal(response.headers.get('content-disposition'), null);
-    assert.ok((await response.text()).includes(`Style: F1,${name},${size},`));
+    assert.ok((await response.text()).includes(`Style: Default,${name},${size},`));
   }
   const styled = await request(endpoint + '?format=ass', {
     ASS_FONT_NAME: 'Styled Font', ASS_FONT_SIZE: '40', ASS_BOLD: 'true',
@@ -75,7 +75,7 @@ test('ASS endpoints render cached data with current env settings and preserve se
   });
   const styledText = await styled.text();
   assert.match(styledText, /PlayResX: 1280\nPlayResY: 720/);
-  assert.match(styledText, /Style: F1,Styled Font,27,/);
+  assert.match(styledText, /Style: Default,Styled Font,27,/);
   assert.match(styledText, /,1,0,0,0,100,100,0,0,1,2.667,0,7,0,0,0,0$/m);
   assert.equal(fetches, 1);
   const fromUrl = await request('/api/v2/comment?url=https://www.iqiyi.com/v_ass_test.html', { DANMU_OUTPUT_FORMAT: 'ass' });
@@ -110,7 +110,7 @@ for (const [encoding, encode] of localDanmuEncodings) {
     const file = form.get('file');
     const uploadedBytes = Buffer.from(await file.arrayBuffer());
     assert.deepEqual(uploadedBytes, fileBytes);
-    assert.deepEqual(parseLocalDanmu(uploadedBytes, file.name), localDanmuExpected);
+    assert.deepEqual(await parseLocalDanmu(uploadedBytes, file.name), localDanmuExpected);
   });
 }
 test('ordinary JSON request bodies retain multibyte characters across chunks', async () => {
@@ -1395,7 +1395,7 @@ test('worker 收藏列表是公开只读接口，不要求 token', async () => {
   assert.strictEqual(json.favoriteSupported, false, '云平台未配置 Redis 时明确标记收藏不可用');
 });
 
-test('worker IP 黑名单：精确与正则规则命中即 403，未命中放行', async () => {
+test('worker IP 黑名单：精确、正则与 IPv4/IPv6 CIDR 规则命中即 403，未命中放行', async () => {
   const exact = await callWorker('http://localhost/api/config', { env: { IP_BLACKLIST: '203.0.113.9' }, ip: '203.0.113.9' });
   assert.strictEqual(exact.status, 403);
   assert.strictEqual(exact.json.errorMessage, 'Forbidden');
@@ -1408,6 +1408,9 @@ test('worker IP 黑名单：精确与正则规则命中即 403，未命中放行
 
   const cidrHit = await callWorker('http://localhost/api/config', { env: { IP_BLACKLIST: '192.168.0.0/16' }, ip: '192.168.5.5' });
   assert.strictEqual(cidrHit.status, 403, '支持 CIDR 规则');
+
+  const cidrV6Hit = await callWorker('http://localhost/api/config', { env: { IP_BLACKLIST: 'fe80::/10' }, ip: 'fe80::1%eth0' });
+  assert.strictEqual(cidrV6Hit.status, 403, 'IPv6 CIDR 应兼容带 zone-id 的地址');
 });
 
 test('worker 限流：窗口内已达上限返回 429 且不再记录新请求', async () => {

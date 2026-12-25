@@ -408,6 +408,14 @@ class XiguaSource extends BaseSource {
     }
   }
 
+  buildDanAnyPayload(comments) {
+    return {
+      adapterId: 'dan_any.adapter.xigua-json',
+      payload: comments,
+      options: { platformTag: 'xigua', extractLikes: true, preserveGradient: true },
+    };
+  }
+
   formatComments(comments) {
     return comments.map(c => ({
       cid: Number(c.danmaku_id),
